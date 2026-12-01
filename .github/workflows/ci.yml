@@ -1,0 +1,48 @@
+name: Application checks
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root_test
+          MYSQL_DATABASE: people_test
+          MYSQL_USER: people
+          MYSQL_PASSWORD: people_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -proot_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      DATABASE_URL: mysql+pymysql://people:people_test@127.0.0.1:3306/people_test
+      RUN_MYSQL_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -e './backend[test]'
+      - run: alembic -c backend/alembic.ini upgrade head
+      - run: alembic -c backend/alembic.ini check
+      - run: ruff check backend/app backend/tests backend/migrations
+      - run: pytest backend/tests -q
+      - run: npm ci --prefix frontend
+      - run: npm run build --prefix frontend
+      - run: npm run lint --prefix frontend
+      - run: npx --prefix frontend playwright install --with-deps chromium
+      - run: uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+      - run: npm run dev --prefix frontend -- --host 127.0.0.1 --port 5173 &
+      - run: npx --yes wait-on http://127.0.0.1:8000/api/health http://127.0.0.1:5173
+      - run: npm run test:e2e --prefix frontend
